@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Simple Chess — Symbiotic Play</title>
+  <style>
+    :root{
+      --light: #E8D3B2; /* light brown */
+      --dark:  #A9744B; /* dark brown */
+      --accent: #6b4f3b;
+      --board-size: 680px;
+    }
+    html,body{height:100%;margin:0;font-family:Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial; background: linear-gradient(180deg,#f6efe8 0%, #efe6d8 100%); color:#2e2e2e}
+    .scene{
+      min-height:100vh;display:flex;align-items:center;justify-content:center;gap:32px;padding:40px;
+      background-image: radial-gradient(80% 40% at 10% 10%, rgba(107,79,59,0.06), transparent 10%), linear-gradient(90deg, rgba(255,255,255,0.6), transparent);
+    }
+    .board-wrap{
+      width:var(--board-size);height:var(--board-size);padding:18px;border-radius:20px;box-shadow:0 18px 40px rgba(30,20,10,0.25);
+      background: linear-gradient(180deg, #f7efe6, #efe7da); display:flex;align-items:center;justify-content:center;position:relative;
+    }
+    .board{
+      width: calc(var(--board-size) - 36px); height: calc(var(--board-size) - 36px); display:grid;grid-template-columns:repeat(8,1fr);grid-template-rows:repeat(8,1fr);border-radius:12px;overflow:hidden;
+      box-shadow: inset 0 2px 0 rgba(255,255,255,0.2);
+    }
+    .square{
+      display:flex;align-items:center;justify-content:center;font-size:34px;user-select:none;cursor:pointer;position:relative;
+      transition:background 120ms, transform 120ms;
+    }
+    .square.light{background:var(--light);} 
+    .square.dark{background:var(--dark);} 
+
+    .square.highlight{outline:4px solid rgba(102,61,30,0.22); outline-offset:-6px; transform:scale(1.02);} 
+    .square.last-move{box-shadow:inset 0 0 0 4px rgba(240,210,180,0.25);} 
+
+    .piece{
+      font-size:38px;line-height:1;filter:drop-shadow(0 2px 2px rgba(0,0,0,0.25));
+    }
+
+    .ui{
+      width:340px;display:flex;flex-direction:column;gap:16px;padding:22px;border-radius:14px;background:linear-gradient(180deg,#fefbf8,#f3eade);box-shadow:0 10px 30px rgba(30,20,10,0.12);
+    }
+    h1{font-size:18px;margin:0;color:#3b2b24}
+    .status{font-size:14px;color:#5b463a}
+    .controls{display:flex;gap:8px;}
+    button{padding:8px 12px;border-radius:8px;border:0;background:var(--accent);color:#fff;font-weight:600;cursor:pointer}
+    .small{font-size:13px;padding:6px 10px}
+    .footer{font-size:12px;color:#6a584d}
+
+    .coords{position:absolute;left:8px;top:8px;color:rgba(0,0,0,0.12);font-weight:700}
+
+    @media (max-width:900px){
+      .scene{flex-direction:column;padding:20px}
+      .ui{width:100%;max-width:420px}
+      .board-wrap{width:92vw;height:92vw}
+      :root{--board-size:92vw}
+    }
+  </style>
+</head>
+<body>
+  <div class="scene">
+    <div class="board-wrap">
+      <div class="coords">♟️ Symbiotic Chess</div>
+      <div id="board" class="board"></div>
+    </div>
+
+    <div class="ui">
+      <h1>Simple Chess — Playable Demo</h1>
+      <div class="status" id="status">White to move</div>
+      <div class="controls">
+        <button id="newBtn">New Game</button>
+        <button id="undoBtn" class="small">Undo</button>
+        <button id="hintBtn" class="small">Show Moves</button>
+      </div>
+      <div class="footer">Board colors: light & dark brown • Tap a piece then tap destination • Basic legal moves enforced (no check/checkmate detection). Pawn promotes to Queen automatically.</div>
+    </div>
+  </div>
+
+  <script>
+    const pieceUnicode = {
+      'wK':'♔','wQ':'♕','wR':'♖','wB':'♗','wN':'♘','wP':'♙',
+      'bK':'♚','bQ':'♛','bR':'♜','bB':'♝','bN':'♞','bP':'♟'
+    };
+
+    let boardEl = document.getElementById('board');
+    let statusEl = document.getElementById('status');
+    let undoBtn = document.getElementById('undoBtn');
+    let newBtn = document.getElementById('newBtn');
+    let hintBtn = document.getElementById('hintBtn');
+
+    const startFEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR";
+
+    let state = {
+      board: [],
+      turn: 'w',
+      selected: null,
+      history: []
+    };
+
+    function parseFEN(fen){
+      const rows = fen.split('/');
+      let b = [];
+      for(let r=0;r<8;r++){
+        let row = [];
+        let f = rows[r];
+        for(let i=0;i<f.length;i++){
+          const ch = f[i];
+          if(/\d/.test(ch)){
+            let n = parseInt(ch,10);
+            for(let k=0;k<n;k++) row.push(null);
+          } else {
+            const isUpper = ch === ch.toUpperCase();
+            const color = isUpper ? 'w' : 'b';
+            const key = color + pieceFromChar(ch.toLowerCase());
+            row.push(key);
+          }
+        }
+        b.push(row);
+      }
+      return b;
+    }
+
+    function pieceFromChar(c){
+      switch(c){case 'k':return 'K';case 'q':return 'Q';case 'r':return 'R';case 'b':return 'B';case 'n':return 'N';case 'p':return 'P';}
+    }
+
+    function init(){
+      state.board = parseFEN(startFEN);
+      state.turn = 'w'; state.history = []; state.selected = null;
+      renderBoard(); updateStatus();
+    }
+
+    function renderBoard(){
+      boardEl.innerHTML='';
+      for(let r=0;r<8;r++){
+        for(let c=0;c<8;c++){
+          let sq = document.createElement('div');
+          sq.className = 'square ' + (((r+c)%2===0)?'light':'dark');
+          sq.dataset.r = r; sq.dataset.c = c;
+          sq.addEventListener('click', onSquareClick);
+
+          const piece = state.board[r][c];
+          if(piece){
+            let p = document.createElement('div');
+            p.className='piece'; p.textContent = pieceUnicode[piece];
+            sq.appendChild(p);
+          }
+          boardEl.appendChild(sq);
+        }
+      }
+    }
+
+    function onSquareClick(e){
+      const r = +this.dataset.r, c = +this.dataset.c;
+      if(state.selected){
+        const s = state.selected;
+        if(s.r === r && s.c === c){
+          state.selected = null; clearHighlights(); return;
+        }
+        tryMove(s.r,s.c,r,c);
+      } else {
+        const piece = state.board[r][c];
+        if(piece && piece[0] === state.turn){
+          state.selected = {r,c}; highlightMoves(r,c);
+        }
+      }
+    }
+
+    function tryMove(sr,sc,tr,tc){
+      const piece = state.board[sr][sc];
+      if(!piece) return;
+      const moves = legalMovesFor(sr,sc);
+      const ok = moves.some(m=>m.r===tr && m.c===tc);
+      if(!ok){ clearHighlights(); state.selected = null; return; }
+      const captured = state.board[tr][tc];
+      state.history.push({board: cloneBoard(state.board), turn: state.turn});
+      state.board[tr][tc] = piece;
+      state.board[sr][sc] = null;
+      if(piece[1] === 'P' && (tr===0 || tr===7)){
+        state.board[tr][tc] = piece[0] + 'Q';
+      }
+      state.turn = (state.turn==='w')?'b':'w';
+      state.selected = null; clearHighlights(); renderBoard(); updateStatus(); markLastMove(sr,sc,tr,tc);
+    }
+
+    function cloneBoard(b){ return b.map(r=>r.slice()); }
+
+    function markLastMove(sr,sc,tr,tc){
+      document.querySelectorAll('.square.last-move').forEach(el=>el.classList.remove('last-move'));
+      const idx1 = sr*8 + sc, idx2 = tr*8 + tc;
+      const squares = document.querySelectorAll('.square');
+      squares[idx1].classList.add('last-move'); squares[idx2].classList.add('last-move');
+    }
+
+    function clearHighlights(){ document.querySelectorAll('.square.highlight').forEach(el=>el.classList.remove('highlight')); }
+
+    function highlightMoves(r,c){
+      clearHighlights();
+      const moves = legalMovesFor(r,c);
+      const squares = document.querySelectorAll('.square');
+      moves.forEach(m=>{ const idx = m.r*8 + m.c; squares[idx].classList.add('highlight'); });
+    }
+
+    function legalMovesFor(r,c){
+      const piece = state.board[r][c]; if(!piece) return [];
+      const color = piece[0]; const type = piece[1];
+      let moves = [];
+      const addIfEmptyOrCapture = (rr,cc)=>{
+        if(rr<0||rr>7||cc<0||cc>7)return;
+        const target = state.board[rr][cc];
+        if(!target) moves.push({r:rr,c:cc});
+        else if(target[0] !== color) moves.push({r:rr,c:cc});
+      }
+
+      if(type === 'P'){
+        const dir = (color==='w')?-1:1;
+        if(inBounds(r+dir,c) && !state.board[r+dir][c]) moves.push({r:r+dir,c});
+        const startRow = (color==='w')?6:1;
+        if(r===startRow && !state.board[r+dir][c] && !state.board[r+2*dir][c]) moves.push({r:r+2*dir,c});
+        [[r+dir,c-1],[r+dir,c+1]].forEach(([rr,cc])=>{ if(inBounds(rr,cc) && state.board[rr][cc] && state.board[rr][cc][0]!==color) moves.push({r:rr,c:cc}); });
+      } else if(type === 'N'){
+        const deltas = [[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]];
+        deltas.forEach(d=>addIfEmptyOrCapture(r+d[0], c+d[1]));
+      } else if(type === 'B' || type === 'R' || type === 'Q'){
+        const dirs = [];
+        if(type==='B' || type==='Q') dirs.push([-1,-1],[-1,1],[1,-1],[1,1]);
+        if(type==='R' || type==='Q') dirs.push([-1,0],[1,0],[0,-1],[0,1]);
+        dirs.forEach(d=>{
+          let rr=r+d[0], cc=c+d[1];
+          while(inBounds(rr,cc)){
+            if(!state.board[rr][cc]){ moves.push({r:rr,c:cc}); rr+=d[0]; cc+=d[1]; }
+            else { if(state.board[rr][cc][0] !== color) moves.push({r:rr,c:cc}); break; }
+          }
+        });
+      } else if(type === 'K'){
+        for(let dr=-1;dr<=1;dr++) for(let dc=-1;dc<=1;dc++){
+          if(dr===0 && dc===0) continue; addIfEmptyOrCapture(r+dr,c+dc);
+        }
+      }
+      return moves.filter(m=>inBounds(m.r,m.c));
+    }
+
+    function inBounds(r,c){ return r>=0 && r<8 && c>=0 && c<8 }
+
+    function updateStatus(){ statusEl.textContent = (state.turn==='w')? 'White to move' : 'Black to move'; }
+
+    newBtn.addEventListener('click', ()=>{ if(confirm('Start new game?')) init(); });
+    undoBtn.addEventListener('click', ()=>{ if(state.history.length===0) return; const last = state.history.pop(); state.board = last.board; state.turn = last.turn; state.selected = null; renderBoard(); updateStatus(); });
+    hintBtn.addEventListener('click', ()=>{ if(state.selected){ highlightMoves(state.selected.r, state.selected.c); } else alert('Select a piece first (tap a piece).'); });
+
+    init();
+  </script>
+</body>
+</html>
